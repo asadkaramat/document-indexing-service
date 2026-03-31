@@ -70,7 +70,10 @@ graph TB
     GRAFANA --> PROM
     GRAFANA --> LOKI
     PROMTAIL -->|push logs| LOKI
-    PROMTAIL -.->|docker socket| Application Services
+    PROMTAIL -.->|docker socket| AUTH
+    PROMTAIL -.->|docker socket| DOC
+    PROMTAIL -.->|docker socket| SEARCH
+    PROMTAIL -.->|docker socket| WORKER
 ```
 
 ---
