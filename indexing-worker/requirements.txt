@@ -1,6 +1,6 @@
 asyncpg==0.29.0
 redis[asyncio]==5.0.4
-qdrant-client==1.9.1
+opensearch-py==2.7.0
 sentence-transformers==2.7.0
 cryptography==42.0.8
 minio==7.2.7

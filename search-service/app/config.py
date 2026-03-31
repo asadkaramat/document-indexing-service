@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     postgres_url: str
-    qdrant_url: str = "http://qdrant:6333"
+    opensearch_url: str = "http://opensearch:9200"
     jwt_secret: str
     jwt_algorithm: str = "HS256"
 

@@ -38,19 +38,6 @@ CREATE TABLE IF NOT EXISTS documents (
     UNIQUE(tenant_id, filename)
 );
 
--- Text chunks for keyword search (also stores chunk text for search snippets)
-CREATE TABLE IF NOT EXISTS document_chunks (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    chunk_text TEXT NOT NULL,
-    chunk_index INTEGER NOT NULL,
-    chunk_tsvector TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', chunk_text)) STORED
-);
-
-CREATE INDEX IF NOT EXISTS idx_chunk_tsvector ON document_chunks USING GIN(chunk_tsvector);
-CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant ON document_chunks(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_document_chunks_document ON document_chunks(document_id);
 CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id);

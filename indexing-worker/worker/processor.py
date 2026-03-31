@@ -1,6 +1,4 @@
-import uuid
 import logging
-import io
 import asyncio
 from minio import Minio
 from worker.config import settings
@@ -75,28 +73,11 @@ async def process(job: dict):
     # 6. Embed
     embeddings = embedder.embed(chunks)
 
-    # 7. Delete old Qdrant points for this document
-    vector_store.ensure_collection(tenant_id)
-    vector_store.delete_document_points(tenant_id, document_id)
+    # 7. Delete old OpenSearch docs for this document and re-index
+    vector_store.ensure_index(tenant_id)
+    vector_store.delete_document_chunks(tenant_id, document_id)
 
-    # 8. Upsert new vectors
+    # 8. Index new chunks (BM25 text + kNN vectors in one document per chunk)
     vector_store.upsert_chunks(tenant_id, document_id, chunks, embeddings)
-
-    # 9. Refresh PostgreSQL chunks
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "DELETE FROM document_chunks WHERE document_id = $1::uuid",
-            document_id
-        )
-        await conn.executemany(
-            """
-            INSERT INTO document_chunks (id, document_id, tenant_id, chunk_text, chunk_index)
-            VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5)
-            """,
-            [
-                (str(uuid.uuid4()), document_id, tenant_id, chunk, i)
-                for i, chunk in enumerate(chunks)
-            ]
-        )
 
     logger.info(f"Indexed {len(chunks)} chunks for document {document_id}")

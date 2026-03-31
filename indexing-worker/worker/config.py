@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "documents"
     redis_url: str = "redis://redis:6379/0"
     redis_queue_name: str = "indexing_jobs"
-    qdrant_url: str = "http://qdrant:6333"
+    opensearch_url: str = "http://opensearch:9200"
 
     chunk_size: int = 200
     chunk_overlap: int = 20

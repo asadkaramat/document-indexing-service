@@ -1,43 +1,58 @@
-from qdrant_client import QdrantClient
-from qdrant_client.models import Filter, FieldCondition, MatchValue
+from opensearchpy import OpenSearch
 from app.config import settings
 
-_client: QdrantClient | None = None
+# cosinesimil score = 1 + cosine_similarity; threshold 0.4 -> 1.4
+SCORE_THRESHOLD = 1.4
+
+_client: OpenSearch | None = None
 
 
-def get_client() -> QdrantClient:
+def get_client() -> OpenSearch:
     global _client
     if _client is None:
-        _client = QdrantClient(url=settings.qdrant_url)
+        _client = OpenSearch(
+            hosts=[settings.opensearch_url],
+            use_ssl=False,
+            verify_certs=False,
+            http_compress=True,
+        )
     return _client
 
 
-def collection_name(tenant_id: str) -> str:
-    return f"tenant_{tenant_id.replace('-', '_')}"
+def index_name(tenant_id: str) -> str:
+    return f"documents_{tenant_id.replace('-', '_')}"
 
 
 async def search(tenant_id: str, query_vector: list[float], limit: int) -> list[dict]:
     client = get_client()
-    name = collection_name(tenant_id)
+    name = index_name(tenant_id)
     try:
-        collections = [c.name for c in client.get_collections().collections]
-        if name not in collections:
+        if not client.indices.exists(index=name):
             return []
-        results = client.search(
-            collection_name=name,
-            query_vector=query_vector,
-            limit=limit,
-            with_payload=True,
-            score_threshold=0.4,
+        response = client.search(
+            index=name,
+            body={
+                "query": {
+                    "knn": {
+                        "embedding": {
+                            "vector": query_vector,
+                            "k": limit,
+                        }
+                    }
+                },
+                "_source": ["document_id", "chunk_text", "chunk_index"],
+                "size": limit,
+            },
         )
         return [
             {
-                "document_id": r.payload["document_id"],
-                "chunk_text": r.payload["chunk_text"],
-                "score": r.score,
-                "chunk_index": r.payload.get("chunk_index", 0),
+                "document_id": hit["_source"]["document_id"],
+                "chunk_text": hit["_source"]["chunk_text"],
+                "score": hit["_score"],
+                "chunk_index": hit["_source"].get("chunk_index", 0),
             }
-            for r in results
+            for hit in response["hits"]["hits"]
+            if hit["_score"] >= SCORE_THRESHOLD
         ]
     except Exception:
         return []

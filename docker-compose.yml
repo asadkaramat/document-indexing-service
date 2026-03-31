@@ -5,7 +5,7 @@ networks:
 volumes:
   postgres_data:
   minio_data:
-  qdrant_data:
+  opensearch_data:
   grafana_data:
 
 services:
@@ -61,20 +61,28 @@ services:
       timeout: 5s
       retries: 5
 
-  qdrant:
-    image: qdrant/qdrant:latest
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - bootstrap.memory_lock=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
     volumes:
-      - qdrant_data:/qdrant/storage
+      - opensearch_data:/usr/share/opensearch/data
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "9200:9200"
     networks:
       - docindex_network
     healthcheck:
-      test: ["CMD-SHELL", "timeout 1 bash -c 'cat < /dev/null > /dev/tcp/localhost/6333' && echo ok || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
 
   # ─── Application Services ──────────────────────────────────────────────────
 
@@ -120,7 +128,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      qdrant:
+      opensearch:
         condition: service_healthy
     restart: unless-stopped
 
@@ -134,7 +142,7 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
-      qdrant:
+      opensearch:
         condition: service_healthy
     restart: unless-stopped
 
