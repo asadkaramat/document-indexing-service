@@ -38,7 +38,7 @@ graph TB
         PG[(PostgreSQL<br/>users · tenants<br/>metadata · audit<br/>encryption keys)]
         MINIO[(MinIO<br/>encrypted blobs<br/>:9000)]
         REDIS[(Redis<br/>job queue<br/>:6379)]
-        QDRANT[(Qdrant<br/>vector DB<br/>:6333)]
+        OS[(OpenSearch<br/>BM25 + kNN vectors<br/>:9200)]
     end
 
     subgraph Observability
@@ -56,13 +56,14 @@ graph TB
     DOC --> PG
     DOC --> MINIO
     DOC -->|push job| REDIS
+    DOC -->|delete chunks| OS
     SEARCH --> PG
-    SEARCH --> QDRANT
+    SEARCH -->|BM25 + kNN| OS
 
     REDIS -->|consume job| WORKER
     WORKER --> PG
     WORKER --> MINIO
-    WORKER -->|upsert vectors| QDRANT
+    WORKER -->|index chunks| OS
 
     PROM -->|scrape /metrics| AUTH
     PROM -->|scrape /metrics| DOC
@@ -85,11 +86,11 @@ graph TB
 | `ui-service` | React + nginx | Email-based dev login, upload/delete docs, natural language search UI |
 | `auth-service` | Python FastAPI | Dev email login, JWT issuance, tenant/user management, RBAC, per-tenant key generation |
 | `document-service` | Python FastAPI | Upload, download, delete documents; Fernet encryption; MinIO storage; audit logging; supports `.txt`, `.pdf`, `.docx` up to 10MB |
-| `indexing-worker` | Python (worker) | Consumes Redis jobs, extracts text (txt/pdf/docx), generates embeddings, upserts to Qdrant |
-| `search-service` | Python FastAPI | Hybrid search (semantic + keyword), Reciprocal Rank Fusion, <1s server-side SLA |
+| `indexing-worker` | Python (worker) | Consumes Redis jobs, extracts text (txt/pdf/docx), generates embeddings, indexes chunks into OpenSearch |
+| `search-service` | Python FastAPI | Hybrid search (BM25 + kNN via OpenSearch), Reciprocal Rank Fusion, <1s server-side SLA |
 | `postgresql` | PostgreSQL 15 | Users, tenants, document metadata, audit logs, encryption keys |
 | `minio` | MinIO | Encrypted document blob storage (S3-compatible) |
-| `qdrant` | Qdrant | Vector database for semantic search |
+| `opensearch` | OpenSearch 2.13 | BM25 keyword search + kNN vector search in a single index per tenant |
 | `redis` | Redis | Async job queue between document-service and indexing-worker |
 | `prometheus` | Prometheus | Scrapes `/metrics` from all FastAPI services |
 | `grafana` | Grafana | Pre-provisioned dashboard: request rate, error rate, p50/p95 latency, logs |
@@ -124,30 +125,30 @@ graph TB
    - `.pdf` — `pdfminer.six` text extraction
    - `.docx` — `python-docx` paragraph and table extraction
 4. Generates a vector embedding using `sentence-transformers` (`all-MiniLM-L6-v2`) — runs fully locally, no external API calls.
-5. Upserts the vector + raw text payload into Qdrant under a tenant-namespaced collection.
-6. Also stores the raw text chunks in PostgreSQL for keyword search.
-7. Document becomes searchable within ~5–10 seconds of upload.
+5. Indexes each chunk into OpenSearch as a single document containing both the raw text (`chunk_text`, for BM25) and the embedding vector (`embedding`, for kNN). One OpenSearch index per tenant: `documents_{tenant_id}`.
+6. Document becomes searchable within ~5–10 seconds of upload.
 
 ### Hybrid Search
 
 Every search query goes through two parallel legs and results are merged:
 
-**Semantic Search (Qdrant)**
+**Semantic Search (OpenSearch kNN)**
 - Query is embedded into a vector using the same `sentence-transformers` model.
-- Qdrant performs approximate nearest-neighbor search within the tenant's collection.
-- Only results with cosine similarity ≥ `0.4` are returned — weak/irrelevant matches are filtered out.
+- OpenSearch performs HNSW approximate nearest-neighbor search against the `embedding` field within the tenant's index.
+- Results with cosine similarity < `0.4` (OpenSearch score < `1.4`) are filtered out.
 - Catches conceptually similar content even without exact word matches.
 - Example: query `"contract termination"` matches a doc containing `"end of agreement"`.
 
-**Keyword Search (PostgreSQL Full-Text)**
-- Query is run against PostgreSQL using `tsvector` / `tsquery` full-text indexing on stored text chunks.
-- Returns results ranked by `ts_rank`.
+**Keyword Search (OpenSearch BM25)**
+- Query is run as an OpenSearch `match` query against the `chunk_text` field using the English analyzer.
+- Results are ranked by BM25 — accounts for term frequency and inverse document frequency.
 - Catches exact and partial word matches that semantic search may rank lower.
 - Example: query `"GDPR Article 17"` returns exact matches reliably.
 
 **Result Fusion (RRF)**
-- Both legs run in parallel and return independent ranked lists.
-- Reciprocal Rank Fusion (RRF) combines both lists into a single merged ranking.
+- Both legs run in parallel against the same OpenSearch index and return independent ranked lists.
+- Reciprocal Rank Fusion (RRF) merges both lists using rank position only — score scales don't matter.
+- Chunks from the same document are deduplicated; the document's highest-ranked chunk is kept.
 - Documents that rank well in both legs are boosted to the top.
 - Target: <1 second server-side processing time.
 
@@ -185,12 +186,12 @@ cp .env.example .env
 docker-compose up --build
 
 # Services will be available at:
-# UI:               http://localhost:3000
-# Auth Service:     http://localhost:8001
-# Document Service: http://localhost:8002
-# Search Service:   http://localhost:8003
-# MinIO Console:    http://localhost:9001
-# Qdrant Dashboard: http://localhost:6333/dashboard
+# UI:                  http://localhost:3000
+# Auth Service:        http://localhost:8001
+# Document Service:    http://localhost:8002
+# Search Service:      http://localhost:8003
+# MinIO Console:       http://localhost:9001
+# OpenSearch REST API: http://localhost:9200
 ```
 
 > **Note:** First build takes 5–15 minutes — PyTorch and the `all-MiniLM-L6-v2` model are downloaded and baked into the Docker image. Subsequent builds are fast.
@@ -209,7 +210,7 @@ No Google account needed. Open `http://localhost:3000` and enter any email (e.g.
 | `MINIO_ACCESS_KEY` | MinIO access key |
 | `MINIO_SECRET_KEY` | MinIO secret key |
 | `REDIS_URL` | Redis connection string |
-| `QDRANT_URL` | Qdrant host (default: `qdrant:6333`) |
+| `OPENSEARCH_URL` | OpenSearch host (default: `http://opensearch:9200`) |
 
 ---
 
@@ -224,7 +225,7 @@ Once all containers are running (`docker-compose up -d`), the following portals 
 | **Document API Docs** | `http://localhost:8002/docs` | — | Swagger UI for document endpoints |
 | **Search API Docs** | `http://localhost:8003/docs` | — | Swagger UI for search endpoints |
 | **MinIO Console** | `http://localhost:9001` | `minioadmin` / `minioadmin` | Browse encrypted file storage |
-| **Qdrant Dashboard** | `http://localhost:6333/dashboard` | — | Inspect vector collections per tenant |
+| **OpenSearch API** | `http://localhost:9200` | — | Query indices, inspect mappings, check cluster health |
 | **Grafana** | `http://localhost:3001` | `admin` / `admin` | Pre-built service dashboard (metrics + logs) |
 | **Prometheus** | `http://localhost:9090` | — | Raw metrics explorer and scrape targets |
 
@@ -344,11 +345,29 @@ docker logs doc-indexing-service-indexing-worker-1 -f
 - Files are **Fernet-encrypted** — downloading directly gives ciphertext, not readable content
 - Decryption only happens through the `document-service`
 
-### Qdrant Vector Dashboard (`http://localhost:6333/dashboard`)
+### OpenSearch (`http://localhost:9200`)
 
-- No login required
-- Each tenant has a dedicated collection named `tenant_{tenant_id}` (hyphens replaced with underscores)
-- You can inspect vectors, payloads, and run test queries from the dashboard
+No login required (security disabled for local dev). Each tenant has a dedicated index named `documents_{tenant_id}` (hyphens replaced with underscores).
+
+Useful API calls:
+```bash
+# Check cluster health
+curl http://localhost:9200/_cluster/health?pretty
+
+# List all tenant indices
+curl http://localhost:9200/_cat/indices/documents_*?v
+
+# View index mapping for a tenant
+curl http://localhost:9200/documents_<tenant_id>/_mapping?pretty
+
+# Count indexed chunks for a tenant
+curl http://localhost:9200/documents_<tenant_id>/_count?pretty
+
+# Run a test BM25 search
+curl -X GET "http://localhost:9200/documents_<tenant_id>/_search?pretty" \
+  -H "Content-Type: application/json" \
+  -d '{"query": {"match": {"chunk_text": "your query here"}}, "size": 3}'
+```
 
 ### PostgreSQL (Direct Access)
 
@@ -369,9 +388,6 @@ SELECT filename, size_bytes, created_at FROM documents ORDER BY created_at DESC;
 
 -- View audit logs
 SELECT action, resource_type, resource_id, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 20;
-
--- Check document chunks (indexed text)
-SELECT document_id, chunk_index, LEFT(chunk_text, 80) FROM document_chunks LIMIT 10;
 ```
 
 ### Restarting Services
@@ -408,7 +424,7 @@ These are known limitations that exist specifically because this is a local Dock
 - **Embeddings are CPU-bound.** `sentence-transformers` runs on CPU in Docker. On large documents or high concurrency, indexing may be slow. No GPU acceleration is configured.
 - **Single-instance services.** Every service runs as a single container. There is no horizontal scaling, load balancing, or failover.
 - **In-memory Redis.** Redis is not persisted to disk by default. If Redis restarts, pending indexing jobs are lost — documents must be re-uploaded to trigger re-indexing.
-- **Qdrant is single-node.** No replication or sharding. All vectors live in one container.
+- **OpenSearch is single-node.** No replication or sharding. Configured with 512MB heap — large document sets or high concurrency may require increasing `OPENSEARCH_JAVA_OPTS`.
 
 ### Storage
 - **No true object storage durability.** MinIO is running locally in a single container. Data is persisted via Docker volume but has no redundancy.
@@ -441,14 +457,15 @@ These are the architectural improvements that would be made when moving off loca
   - PostgreSQL → AWS RDS / Cloud SQL (with read replicas, automated backups, PITR)
   - MinIO → AWS S3 / GCS (with versioning, cross-region replication, lifecycle policies)
   - Redis → AWS ElastiCache / Upstash (with persistence and cluster mode)
-  - Qdrant → Qdrant Cloud or managed vector DB (Pinecone, Weaviate Cloud)
+  - OpenSearch → Amazon OpenSearch Service (multi-AZ, dedicated master nodes, UltraWarm storage)
 
 ### Search & Indexing
 - **GPU-accelerated embedding generation** (NVIDIA CUDA) to bring indexing latency from seconds to milliseconds.
 - **Larger, more capable embedding models** (e.g., `bge-large`, `text-embedding-3-large`) for higher-quality semantic search, once GPU budget allows.
-- **Re-ranking layer** — add a cross-encoder re-ranker (e.g., `ms-marco-MiniLM`) as a final pass after RRF to further improve result quality.
-- **PDF and Word document support** — integrate `pdfminer` / `python-docx` in the indexing worker for full document type coverage.
-- **Chunking strategy improvements** — sliding window chunking with overlap instead of whole-document embedding for better retrieval on long documents.
+- ~~**Hybrid search (BM25 + kNN)**~~ ✅ Shipped — OpenSearch handles both BM25 keyword search and kNN semantic search in a single index per tenant, merged with Reciprocal Rank Fusion.
+- **Re-ranking layer** — add a cross-encoder re-ranker (e.g., `ms-marco-MiniLM`) as a final pass after RRF to further improve result quality. OpenSearch also supports native Learning to Rank (LTR).
+- **OpenSearch hybrid search pipeline** — replace the Python RRF implementation with OpenSearch's native hybrid query + normalization processor for lower latency.
+- **Chunking strategy improvements** — sliding window chunking with overlap instead of fixed-size chunks for better retrieval on long documents.
 - **Incremental indexing** — diff-based re-indexing on document update instead of full re-index.
 
 ### Security
