@@ -8,6 +8,7 @@ from app.services.encryption_service import encryption_service
 from app.services.storage_service import upload_object, delete_object
 from app.services.queue_service import push_indexing_job
 from app.services.audit_service import write_audit_log
+from app.services.search_service import delete_document_chunks
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -65,11 +66,9 @@ async def upload_document(
             await delete_object(existing["minio_path"])
         except Exception:
             pass
+        await delete_document_chunks(tenant_id, doc_id)
         await upload_object(minio_path, encrypted_bytes)
         async with pool.acquire() as conn:
-            await conn.execute(
-                "DELETE FROM document_chunks WHERE document_id = $1::uuid", doc_id
-            )
             row = await conn.fetchrow(
                 """
                 UPDATE documents
@@ -170,6 +169,8 @@ async def delete_document(document_id: str, current_user: dict = Depends(require
             pass
 
         await conn.execute("DELETE FROM documents WHERE id = $1::uuid", document_id)
+
+    await delete_document_chunks(current_user["tenant_id"], document_id)
 
     await write_audit_log(
         pool, current_user["tenant_id"], "document_delete", "document",

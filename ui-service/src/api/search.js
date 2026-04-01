@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_SEARCH_SERVICE_URL || "http://localhost:8003";
+const BASE = import.meta.env.VITE_SEARCH_SERVICE_URL || "/api";
 
 export async function searchDocuments(query, token, limit = 10) {
   const res = await fetch(`${BASE}/search`, {

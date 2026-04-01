@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_DOCUMENT_SERVICE_URL || "http://localhost:8002";
+const BASE = import.meta.env.VITE_DOCUMENT_SERVICE_URL || "/api";
 
 export async function uploadDocument(file, token) {
   const form = new FormData();

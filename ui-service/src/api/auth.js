@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_AUTH_SERVICE_URL || "http://localhost:8001";
+const BASE = import.meta.env.VITE_AUTH_SERVICE_URL || "/api/auth";
 
 export async function devLogin(email) {
   const res = await fetch(`${BASE}/auth/login`, {

@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "documents"
     redis_url: str = "redis://redis:6379/0"
     redis_queue_name: str = "indexing_jobs"
+    opensearch_url: str = "http://opensearch:9200"
     jwt_secret: str
     jwt_algorithm: str = "HS256"
 
