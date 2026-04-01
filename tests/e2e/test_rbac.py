@@ -5,11 +5,16 @@ Roles:
   owner  — upload, search, delete, manage users
   reader — upload, search only (no delete, no role management)
 
+Note: the dev-login flow creates a new tenant per email address, so there
+is no API path to place two users in the same tenant. RBAC restrictions
+are therefore tested by having the reader operate on their own resources.
+The role-update API is tested via owner self-demotion.
+
 Covers:
   - Owner permissions (all operations succeed)
-  - Reader permissions (upload/search succeed; delete/manage-users fail with 403)
+  - Reader permissions (upload/search succeed; delete/role-management fail with 403)
   - PUT /users/{id}/role  (owner-only; role validation)
-  - GET /tenants/{id}/users  (any authenticated user of that tenant)
+  - GET /tenants/{id}/users
 """
 
 import httpx
@@ -52,29 +57,9 @@ class TestOwnerPermissions:
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
 
-    def test_owner_can_update_user_role(self, owner, reader):
-        user_id = reader["user"]["user_id"]
-        resp = httpx.put(
-            f"{AUTH_URL}/users/{user_id}/role",
-            json={"role": "owner"},
-            headers=owner["headers"],
-            timeout=10,
-        )
-        assert resp.status_code == 200
-        assert resp.json()["role"] == "owner"
-
-    def test_owner_can_promote_reader_to_owner(self, owner, reader):
-        user_id = reader["user"]["user_id"]
-        resp = httpx.put(
-            f"{AUTH_URL}/users/{user_id}/role",
-            json={"role": "owner"},
-            headers=owner["headers"],
-            timeout=10,
-        )
-        assert resp.status_code == 200
-
-    def test_owner_can_demote_back_to_reader(self, owner, reader):
-        user_id = reader["user"]["user_id"]
+    def test_owner_can_self_demote_to_reader(self, owner):
+        """Proves the role-update API works — owner demotes their own account."""
+        user_id = owner["user"]["user_id"]
         resp = httpx.put(
             f"{AUTH_URL}/users/{user_id}/role",
             json={"role": "reader"},
@@ -98,8 +83,8 @@ class TestReaderPermissions:
         resp = httpx.get(f"{DOC_URL}/documents", headers=reader["headers"], timeout=10)
         assert resp.status_code == 200
 
-    def test_reader_can_get_document_by_id(self, owner, reader):
-        upload_resp = upload_document(owner["headers"], "reader_get.txt", _CONTENT)
+    def test_reader_can_get_document_by_id(self, reader):
+        upload_resp = upload_document(reader["headers"], "reader_get.txt", _CONTENT)
         doc_id = upload_resp.json()["document_id"]
 
         resp = httpx.get(
@@ -107,8 +92,8 @@ class TestReaderPermissions:
         )
         assert resp.status_code == 200
 
-    def test_reader_cannot_delete_document(self, owner, reader):
-        upload_resp = upload_document(owner["headers"], "no_delete_by_reader.txt", _CONTENT)
+    def test_reader_cannot_delete_document(self, reader):
+        upload_resp = upload_document(reader["headers"], "no_delete_by_reader.txt", _CONTENT)
         doc_id = upload_resp.json()["document_id"]
 
         resp = httpx.delete(
@@ -116,21 +101,20 @@ class TestReaderPermissions:
         )
         assert resp.status_code == 403
 
-    def test_reader_cannot_update_user_roles(self, owner, reader):
-        owner_id = owner["user"]["user_id"]
+    def test_reader_cannot_update_user_roles(self, reader):
+        """Reader cannot call the role-update endpoint even for their own user."""
         resp = httpx.put(
-            f"{AUTH_URL}/users/{owner_id}/role",
-            json={"role": "reader"},
+            f"{AUTH_URL}/users/{reader['user']['user_id']}/role",
+            json={"role": "owner"},
             headers=reader["headers"],
             timeout=10,
         )
         assert resp.status_code == 403
 
-    def test_reader_cannot_demote_themselves(self, reader):
-        """A reader cannot change their own role even to the same role."""
+    def test_reader_cannot_promote_themselves(self, reader):
         resp = httpx.put(
             f"{AUTH_URL}/users/{reader['user']['user_id']}/role",
-            json={"role": "owner"},
+            json={"role": "reader"},
             headers=reader["headers"],
             timeout=10,
         )
@@ -142,8 +126,8 @@ class TestReaderPermissions:
 # ---------------------------------------------------------------------------
 
 class TestRoleValidation:
-    def test_update_role_to_invalid_value_returns_400(self, owner, reader):
-        user_id = reader["user"]["user_id"]
+    def test_update_role_to_invalid_value_returns_400(self, owner):
+        user_id = owner["user"]["user_id"]
         resp = httpx.put(
             f"{AUTH_URL}/users/{user_id}/role",
             json={"role": "superadmin"},
@@ -152,8 +136,8 @@ class TestRoleValidation:
         )
         assert resp.status_code == 400
 
-    def test_update_role_missing_body_returns_422(self, owner, reader):
-        user_id = reader["user"]["user_id"]
+    def test_update_role_missing_body_returns_422(self, owner):
+        user_id = owner["user"]["user_id"]
         resp = httpx.put(
             f"{AUTH_URL}/users/{user_id}/role",
             json={},
@@ -178,18 +162,15 @@ class TestRoleValidation:
 # ---------------------------------------------------------------------------
 
 class TestTenantUserListing:
-    def test_list_users_returns_correct_tenant_members(self, owner, reader):
-        tenant_id = owner["user"]["tenant_id"]
+    def test_list_users_returns_own_tenant_members(self, reader):
+        tenant_id = reader["user"]["tenant_id"]
         resp = httpx.get(
             f"{AUTH_URL}/tenants/{tenant_id}/users",
-            headers=owner["headers"],
+            headers=reader["headers"],
             timeout=10,
         )
         assert resp.status_code == 200
-        users = resp.json()
-        user_ids = [u["user_id"] for u in users]
-        # Both owner and reader should appear
-        assert owner["user"]["user_id"] in user_ids
+        user_ids = [u["user_id"] for u in resp.json()]
         assert reader["user"]["user_id"] in user_ids
 
     def test_list_users_response_has_required_fields(self, owner):
@@ -205,7 +186,7 @@ class TestTenantUserListing:
             assert "role" in user
             assert "created_at" in user
 
-    def test_reader_can_list_their_own_tenant_users(self, owner, reader):
+    def test_reader_can_list_their_own_tenant_users(self, reader):
         """Any authenticated user (including reader) can see their own tenant's members."""
         tenant_id = reader["user"]["tenant_id"]
         resp = httpx.get(

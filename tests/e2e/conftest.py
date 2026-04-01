@@ -11,15 +11,18 @@ Services expected at:
 """
 
 import io
+import os
 import time
 import uuid
 
 import httpx
 import pytest
 
-AUTH_URL = "http://localhost:8001"
-DOC_URL = "http://localhost:8002"
-SEARCH_URL = "http://localhost:8003"
+# When running inside Docker the test-runner service sets these env vars to
+# the internal service hostnames. Locally they fall back to localhost.
+AUTH_URL = os.getenv("AUTH_URL", "http://localhost:18001")
+DOC_URL = os.getenv("DOC_URL", "http://localhost:18002")
+SEARCH_URL = os.getenv("SEARCH_URL", "http://localhost:18003")
 
 # ---------------------------------------------------------------------------
 # Helper functions (stateless, usable outside fixtures)
@@ -130,29 +133,33 @@ def second_owner():
 
 
 @pytest.fixture
-def reader(owner):
+def reader():
     """
-    A reader user that belongs to the same tenant as `owner`.
-    Created by logging in with a new email, then having the owner
-    demote them to reader role.
-    """
-    reader_email = unique_email(owner["email"].split("@")[1])
-    reader_token, reader_user = login(reader_email)
+    A reader user in their own tenant. Created by logging in (gets owner
+    role), self-demoting to reader via the role API, then re-logging in to
+    get an updated JWT.
 
-    # Owner demotes the new user to reader
+    Note: the dev-login flow creates a new tenant per email, so a reader
+    cannot be placed in the same tenant as another owner via the API.
+    Role restriction tests therefore operate on the reader's own resources.
+    """
+    email = unique_email("reader.com")
+    token, user = login(email)
+
+    # Self-demote from owner → reader while the JWT still has owner role
     resp = httpx.put(
-        f"{AUTH_URL}/users/{reader_user['user_id']}/role",
+        f"{AUTH_URL}/users/{user['user_id']}/role",
         json={"role": "reader"},
-        headers=owner["headers"],
+        headers=auth_headers(token),
         timeout=10,
     )
     resp.raise_for_status()
 
-    # Re-login so the JWT reflects the updated role
-    reader_token2, reader_user2 = login(reader_email)
+    # Re-login to get a fresh JWT that reflects role=reader
+    token2, user2 = login(email)
     return {
-        "token": reader_token2,
-        "user": reader_user2,
-        "email": reader_email,
-        "headers": auth_headers(reader_token2),
+        "token": token2,
+        "user": user2,
+        "email": email,
+        "headers": auth_headers(token2),
     }

@@ -221,14 +221,14 @@ Once all containers are running (`docker-compose up -d`), the following portals 
 
 | Portal | URL | Credentials | Purpose |
 |---|---|---|---|
-| **User App** | `http://localhost:3000` | Any email (no password) | Upload, search, delete documents |
-| **Auth API Docs** | `http://localhost:8001/docs` | — | Swagger UI for auth endpoints |
-| **Document API Docs** | `http://localhost:8002/docs` | — | Swagger UI for document endpoints |
-| **Search API Docs** | `http://localhost:8003/docs` | — | Swagger UI for search endpoints |
+| **User App** | `http://localhost:13000` | Any email (no password) | Upload, search, delete documents |
+| **Auth API Docs** | `http://localhost:18001/docs` | — | Swagger UI for auth endpoints |
+| **Document API Docs** | `http://localhost:18002/docs` | — | Swagger UI for document endpoints |
+| **Search API Docs** | `http://localhost:18003/docs` | — | Swagger UI for search endpoints |
 | **MinIO Console** | `http://localhost:9001` | `minioadmin` / `minioadmin` | Browse encrypted file storage |
 | **OpenSearch API** | `http://localhost:9200` | — | Query indices, inspect mappings, check cluster health |
-| **Grafana** | `http://localhost:3001` | `admin` / `admin` | Pre-built service dashboard (metrics + logs) |
-| **Prometheus** | `http://localhost:9090` | — | Raw metrics explorer and scrape targets |
+| **Grafana** | `http://localhost:3002` | `admin` / `admin` | Pre-built service dashboard (metrics + logs) |
+| **Prometheus** | `http://localhost:9091` | — | Raw metrics explorer and scrape targets |
 
 ---
 
@@ -300,16 +300,30 @@ pip install -r tests/e2e/requirements.txt
 
 ### Running the Tests
 
+**In Docker (recommended — no local Python setup needed):**
+
 ```bash
-# Run all tests (including slow indexing tests)
-cd tests/e2e
-pytest -v
+# Run all tests inside Docker
+docker compose --profile test run --rm test-runner
 
 # Skip slow tests (no indexing-worker wait)
-pytest -v -m "not slow"
+docker compose --profile test run --rm test-runner pytest -v -m "not slow"
 
-# Run only slow (search result) tests
-pytest -v -m slow
+# Run a specific file
+docker compose --profile test run --rm test-runner pytest -v test_auth.py
+```
+
+**Locally against a running stack:**
+
+```bash
+cd tests/e2e
+pip install -r requirements.txt
+
+# Run all tests
+pytest -v
+
+# Skip slow tests
+pytest -v -m "not slow"
 
 # Run a specific file
 pytest -v test_auth.py

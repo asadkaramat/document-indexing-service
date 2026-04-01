@@ -226,8 +226,10 @@ class TestDeleteDocument:
         resp = httpx.delete(f"{DOC_URL}/documents/{fake_id}", timeout=10)
         assert resp.status_code == 401
 
-    def test_reader_cannot_delete_document(self, owner, reader):
-        upload_resp = upload_document(owner["headers"], "reader_cant_delete.txt", _TXT_CONTENT)
+    def test_reader_cannot_delete_document(self, reader):
+        # Reader uploads their own document, then tries to delete it.
+        # require_owner fires before the tenant check → 403.
+        upload_resp = upload_document(reader["headers"], "reader_cant_delete.txt", _TXT_CONTENT)
         doc_id = upload_resp.json()["document_id"]
 
         del_resp = httpx.delete(

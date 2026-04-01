@@ -20,8 +20,6 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
-    ports:
-      - "5432:5432"
     networks:
       - docindex_network
     healthcheck:
@@ -51,8 +49,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     networks:
       - docindex_network
     healthcheck:
@@ -89,7 +85,7 @@ services:
   auth-service:
     build: ./auth-service
     ports:
-      - "8001:8001"
+      - "18001:8001"
     env_file: .env
     networks:
       - docindex_network
@@ -103,7 +99,7 @@ services:
   document-service:
     build: ./document-service
     ports:
-      - "8002:8002"
+      - "18002:8002"
     env_file: .env
     networks:
       - docindex_network
@@ -113,6 +109,8 @@ services:
       minio:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      opensearch:
         condition: service_healthy
     restart: unless-stopped
 
@@ -135,7 +133,7 @@ services:
   search-service:
     build: ./search-service
     ports:
-      - "8003:8003"
+      - "18003:8003"
     env_file: .env
     networks:
       - docindex_network
@@ -149,7 +147,7 @@ services:
   ui-service:
     build: ./ui-service
     ports:
-      - "3000:3000"
+      - "13000:3000"
     env_file: .env
     networks:
       - docindex_network
@@ -164,7 +162,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "9091:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     networks:
@@ -174,7 +172,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     ports:
-      - "3001:3000"
+      - "3002:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
@@ -209,3 +207,22 @@ services:
     depends_on:
       - loki
     restart: unless-stopped
+
+  # ─── Test Runner ───────────────────────────────────────────────────────────
+  # Run with: docker compose --profile test run --rm test-runner
+  # Skip slow tests: docker compose --profile test run --rm test-runner pytest -v -m "not slow"
+
+  test-runner:
+    build: ./tests/e2e
+    environment:
+      AUTH_URL: http://auth-service:8001
+      DOC_URL: http://document-service:8002
+      SEARCH_URL: http://search-service:8003
+    networks:
+      - docindex_network
+    depends_on:
+      - auth-service
+      - document-service
+      - search-service
+    profiles:
+      - test
