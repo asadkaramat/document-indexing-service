@@ -184,22 +184,24 @@ cp .env.example .env
 # Only required: set JWT_SECRET to any long random string
 
 # Start all services
-docker-compose up --build
+docker compose up --build
 
 # Services will be available at:
-# UI:                  http://localhost:3000
-# Auth Service:        http://localhost:8001
-# Document Service:    http://localhost:8002
-# Search Service:      http://localhost:8003
+# UI:                  http://localhost:13000
+# Auth Service:        http://localhost:18001
+# Document Service:    http://localhost:18002
+# Search Service:      http://localhost:18003
 # MinIO Console:       http://localhost:9001
 # OpenSearch REST API: http://localhost:9200
+# Grafana:             http://localhost:3002
+# Prometheus:          http://localhost:9091
 ```
 
 > **Note:** First build takes 5–15 minutes — PyTorch and the `all-MiniLM-L6-v2` model are downloaded and baked into the Docker image. Subsequent builds are fast.
 
 ### Signing In
 
-No Google account needed. Open `http://localhost:3000` and enter any email (e.g. `test@example.com`). The first login auto-creates your account and tenant. Subsequent logins with the same email return the same account.
+No Google account needed. Open `http://localhost:13000` and enter any email (e.g. `test@example.com`). Click **Sign In** — the first login auto-creates your account and tenant. Subsequent logins with the same email return the same account.
 
 ### Environment Variables
 
@@ -217,7 +219,7 @@ No Google account needed. Open `http://localhost:3000` and enter any email (e.g.
 
 ## Accessing Portals
 
-Once all containers are running (`docker-compose up -d`), the following portals are available:
+Once all containers are running (`docker compose up -d`), the following portals are available:
 
 | Portal | URL | Credentials | Purpose |
 |---|---|---|---|
@@ -234,9 +236,9 @@ Once all containers are running (`docker-compose up -d`), the following portals 
 
 ## Observability Dashboards
 
-The stack ships with a fully pre-configured observability layer. No manual setup is needed — everything is provisioned automatically on first `docker-compose up`.
+The stack ships with a fully pre-configured observability layer. No manual setup is needed — everything is provisioned automatically on first `docker compose up`.
 
-### Grafana — `http://localhost:3001`
+### Grafana — `http://localhost:3002`
 
 **Login:** `admin` / `admin` (or the value of `GRAFANA_PASSWORD` in your `.env`)
 
@@ -252,12 +254,12 @@ A pre-built dashboard named **"Doc Indexing Service"** is available under `Dashb
 
 > Metrics refresh every 10 seconds. The dashboard uses Prometheus for metrics and Loki for logs — both are auto-provisioned as datasources.
 
-### Prometheus — `http://localhost:9090`
+### Prometheus — `http://localhost:9091`
 
 Raw metrics explorer. Useful for ad-hoc queries.
 
 - Go to **Status → Targets** to verify all three services are being scraped (`auth-service:8001`, `document-service:8002`, `search-service:8003`)
-- Each FastAPI service exposes metrics at `/metrics` (e.g. `http://localhost:8001/metrics`)
+- Each FastAPI service exposes metrics at `/metrics` (e.g. `http://localhost:18001/metrics`)
 - Key metrics: `http_requests_total`, `http_request_duration_seconds_bucket`, `http_request_duration_seconds_count`
 
 ### Structured Logs
@@ -338,7 +340,7 @@ pytest -v test_search.py
 - **No shared state between tests.** Every test that mutates data uses a fixture that logs in with a randomly generated email, creating a fresh isolated tenant automatically.
 - **Unique emails prevent cross-run pollution.** Emails contain a UUID fragment (e.g. `test-a3f9b2c1d0@e2etest.com`), so repeated test runs never collide.
 - **Slow tests poll, not sleep.** `wait_for_search_results()` retries the search endpoint every 3 seconds (up to 45 s) rather than a fixed sleep, so they pass as fast as the indexing worker completes.
-- **External dependencies required.** Tests run against the live stack (ports 8001/8002/8003). If a service is down, the relevant tests will fail with a connection error rather than silently pass.
+- **External dependencies required.** Tests run against the live stack (internal Docker hostnames when run via `docker compose --profile test run`, or localhost ports 18001/18002/18003 when run locally). If a service is down, the relevant tests will fail with a connection error rather than silently pass.
 
 ---
 
@@ -346,7 +348,7 @@ pytest -v test_search.py
 
 ### Signing In
 
-1. Open `http://localhost:3000`
+1. Open `http://localhost:13000`
 2. Enter any email address (e.g. `alice@example.com`) and click **Sign In**
 3. First login auto-creates your account and a private tenant — no password needed
 4. Subsequent logins with the same email return the same account and all your documents
@@ -385,7 +387,7 @@ pytest -v test_search.py
 
 ### Inviting Another User to Your Tenant
 
-User management is currently API-only. Use the Swagger UI at `http://localhost:8001/docs`:
+User management is currently API-only. Use the Swagger UI at `http://localhost:18001/docs`:
 
 1. Sign in first to get a JWT token
 2. Call `GET /auth/login` with the new user's email to create their account
@@ -399,7 +401,7 @@ User management is currently API-only. Use the Swagger UI at `http://localhost:8
 
 ```bash
 # All containers
-docker-compose ps
+docker compose ps
 
 # Logs for a specific service
 docker logs doc-indexing-service-auth-service-1 -f
@@ -465,24 +467,24 @@ SELECT action, resource_type, resource_id, created_at FROM audit_logs ORDER BY c
 
 ```bash
 # Restart all
-docker-compose restart
+docker compose restart
 
 # Restart a specific service
-docker-compose restart auth-service
-docker-compose restart indexing-worker
+docker compose restart auth-service
+docker compose restart indexing-worker
 
 # Full rebuild (after code changes)
-docker-compose up -d --build
+docker compose up -d --build
 ```
 
 ### Stopping Everything
 
 ```bash
 # Stop containers (preserves data volumes)
-docker-compose down
+docker compose down
 
 # Stop and wipe all data (destructive)
-docker-compose down -v
+docker compose down -v
 ```
 
 ---
