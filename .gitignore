@@ -29,3 +29,10 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Claude Code (local dev config — not for version control)
+.claude/
+CLAUDE.md
+
+# Accidentally created files (e.g. from shell eval commands)
+eval*

@@ -12,6 +12,7 @@ A multi-tenant document indexing and search service that allows users to upload,
 - [Local Setup](#local-setup)
 - [Accessing Portals](#accessing-portals)
 - [Observability Dashboards](#observability-dashboards)
+- [End-to-End Tests](#end-to-end-tests)
 - [User Guide](#user-guide)
 - [Admin Guide](#admin-guide)
 - [Local Environment Constraints](#local-environment-constraints)
@@ -268,6 +269,62 @@ Each log line is tagged with the container's `service` label, so Grafana's logs 
 ```json
 {"asctime": "2024-01-15 10:23:45,123", "levelname": "INFO", "name": "app.routes.documents", "message": "Document uploaded", "service": "document-service"}
 ```
+
+---
+
+## End-to-End Tests
+
+The `tests/e2e/` directory contains a full end-to-end test suite that runs against the live Docker Compose stack. Tests exercise every major requirement through real HTTP calls — no mocking.
+
+### What Is Covered
+
+| File | Area | Tests |
+|---|---|---|
+| `test_auth.py` | Auth Service | Dev login (new user creates owner+tenant+key, idempotency, email normalisation, input validation), `GET /auth/me`, JWT enforcement across all services |
+| `test_documents.py` | Document Service | Upload `.txt` / `.pdf` / `.docx`, unsupported-type rejection, 10 MB size limit (boundary value), same-filename overwrite, list (sorted by date), get by ID, delete |
+| `test_search.py` | Search Service | Input validation, empty-result handling, `took_ms` field, `limit` parameter, keyword search, semantic search, result field schema |
+| `test_multitenancy.py` | Tenant isolation | Cross-tenant document list/get/delete isolation, search index isolation, user-list and role-update isolation |
+| `test_rbac.py` | Role-Based Access | Owner: all operations; Reader: upload/search allowed, delete/role-update denied (403); role value validation; tenant user listing |
+
+Tests that depend on the async indexing worker (and therefore poll for up to 45 seconds) are marked `@pytest.mark.slow`.
+
+### Setup
+
+```bash
+# 1. Start the full stack first
+docker-compose up -d
+
+# 2. Install test dependencies (Python 3.11+)
+pip install -r tests/e2e/requirements.txt
+```
+
+### Running the Tests
+
+```bash
+# Run all tests (including slow indexing tests)
+cd tests/e2e
+pytest -v
+
+# Skip slow tests (no indexing-worker wait)
+pytest -v -m "not slow"
+
+# Run only slow (search result) tests
+pytest -v -m slow
+
+# Run a specific file
+pytest -v test_auth.py
+pytest -v test_documents.py
+pytest -v test_rbac.py
+pytest -v test_multitenancy.py
+pytest -v test_search.py
+```
+
+### Test Design Notes
+
+- **No shared state between tests.** Every test that mutates data uses a fixture that logs in with a randomly generated email, creating a fresh isolated tenant automatically.
+- **Unique emails prevent cross-run pollution.** Emails contain a UUID fragment (e.g. `test-a3f9b2c1d0@e2etest.com`), so repeated test runs never collide.
+- **Slow tests poll, not sleep.** `wait_for_search_results()` retries the search endpoint every 3 seconds (up to 45 s) rather than a fixed sleep, so they pass as fast as the indexing worker completes.
+- **External dependencies required.** Tests run against the live stack (ports 8001/8002/8003). If a service is down, the relevant tests will fail with a connection error rather than silently pass.
 
 ---
 
